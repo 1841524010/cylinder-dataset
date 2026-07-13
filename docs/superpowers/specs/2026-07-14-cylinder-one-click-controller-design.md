@@ -40,21 +40,22 @@ python run_dataset.py inspect --candidate-id A04_sobol_0000
 python run_dataset.py retry-rejected --candidate-id <ID> --reason <原因>
 ```
 
-根入口仅在完全没有命令行参数时注入 `run`；任何显式参数都原样交给 CLI，避免改变已有脚本行为。
+根入口在完全没有命令行参数或显式传入 `run` 时执行同一个可见总控流程；其他显式参数原样交给 CLI，避免改变已有脚本行为。
 
 ## 组件边界
 
-- `run_dataset.py`：保持轻量，只负责把无参数启动映射为 `run`。
-- `cylinder_coil_dataset.cli`：提供 `run` 命令和总控编排。
+- `run_dataset.py`：作为可见总控，明确展示“加载配置 → 预检 → 创建/复用计划 → 启动 supervisor”的一键流程，并继续转发显式 CLI 子命令。
+- `cylinder_coil_dataset.cli`：继续提供预检、计划、状态和样本检查等子命令。
 - `sampling.py`：继续负责候选计划的生成与严格验证。
 - `supervisor.py`：继续负责 CST 子进程、恢复、重试和补样，不复制到根入口。
 
-这样不会像旧仓库一样在根文件中重复监督实现，后续修复仍只有一个逻辑来源。
+根总控只保留约一屏可读的流程编排，不复制 CST 单样本执行或 supervisor 内部实现；后续底层修复仍只有一个逻辑来源。
 
 ## 错误与安全行为
 
 - 预检失败：不生成计划，不启动 CST，返回非零退出码。
 - 计划文件部分缺失、哈希不一致或模型已改变：停止并报告，不覆盖计划。
+- 计划缺失但 raw 样本、结果树 schema 或运行日志已经存在：视为研究产物冲突，停止且不创建新计划。
 - raw 数据冲突：沿用 supervisor 的冲突停止规则。
 - 已有有效计划：直接续跑，不要求用户添加 `--skip-plan`。
 - 用户按 `Ctrl+C`：退出；再次直接运行 `run_dataset.py` 即可恢复。

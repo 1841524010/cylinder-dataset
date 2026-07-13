@@ -43,7 +43,35 @@ $env:CYLINDER_PYTHON = "C:\ProgramData\anaconda3\python.exe"
 .\scripts\run_dataset.ps1 --help
 ```
 
-## 安全运行顺序
+## PyCharm 一键总控（推荐）
+
+根目录 [run_dataset.py](run_dataset.py) 是可直接运行的总控文件。在 PyCharm 中打开该文件，不需要填写任何脚本参数，点击“运行”即可：
+
+```text
+加载本机配置
+→ 执行只读预检
+→ 首次自动生成候选计划，已有计划则校验并复用
+→ 启动受监督的全量 CST 仿真
+→ 中断后再次运行自动续跑
+```
+
+命令行中的等价方式是：
+
+```powershell
+python run_dataset.py
+```
+
+或：
+
+```powershell
+python run_dataset.py run
+```
+
+直接运行总控会在预检通过后进入全量仿真，不运行后处理、数据划分或训练。候选计划只会自动创建一次，已有计划绝不会被自动覆盖。
+
+## 分阶段调试命令
+
+以下命令用于首样本调试或单独检查某个阶段；正常全量运行可直接使用上述 PyCharm 一键总控。
 
 ### 1. 只读预检
 
