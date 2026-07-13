@@ -1,0 +1,4 @@
+numpy>=1.24,<3
+pandas>=2,<4
+PyYAML>=6,<7
+scipy>=1.10,<2

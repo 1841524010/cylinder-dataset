@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environments
+.conda/
+.venv/
+venv/
+env/
+
+# Local tools and editors
+.agents/
+.codex/
+.codex_review/
+.vscode/
+
+# Machine-specific configuration
+configs/dataset.local.yaml
+configs/*.local.yaml
+
+# CST projects and transient runtime data
+*.cst
+*.sdb
+*.db
+*.sab
+*.stp
+*.fld
+*.fct
+*.res
+*.rdb
+*.lok
+.runtime/
+.cst_cache/
+
+# Generated dataset artifacts
+data/
+*.joblib
+*.pkl
+*.pt
+*.pth
+*.onnx
+
+# Local documents, logs and temporary files
+*.docx
+*.log
+*.tmp
+*.bak
+*.swp
+~$*
+

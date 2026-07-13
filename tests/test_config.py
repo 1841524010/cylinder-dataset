@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+import pytest
+
+from cylinder_coil_dataset.config import (
+    ConfigError,
+    experiment_sha256,
+    model_sha256,
+    runtime_config_sha256,
+    validate_config,
+)
+
+
+def test_approved_parameter_and_frequency_contract(test_config: dict) -> None:
+    validate_config(test_config)
+    assert test_config["parameters"]["order"] == ["R", "A", "H", "L", "C", "dc"]
+    assert test_config["parameters"]["cst"]["C"]["scale"] == 1.0e-12
+    assert test_config["frequency"] == {
+        "start_mhz": 0.0,
+        "stop_mhz": 200.0,
+        "points": 2001,
+        "step_mhz": 0.1,
+        "target_mhz": 63.8,
+        "tolerance_mhz": 1.0e-6,
+    }
+
+
+def test_runtime_setting_does_not_change_experiment_hash(test_config: dict) -> None:
+    changed = deepcopy(test_config)
+    changed["cst"]["child_chunk_size"] = 7
+    model_hash = model_sha256(test_config)
+    assert experiment_sha256(test_config, model_hash) == experiment_sha256(changed, model_hash)
+    assert runtime_config_sha256(test_config) != runtime_config_sha256(changed)
+
+
+def test_result_tree_contract_cannot_be_silently_changed(test_config: dict) -> None:
+    changed = deepcopy(test_config)
+    changed["outputs"]["fields"]["h"]["tree_include"] = ["Probes", "H-Field", "other"]
+    with pytest.raises(ConfigError, match="tree_include"):
+        validate_config(changed)

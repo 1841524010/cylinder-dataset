@@ -1,0 +1,97 @@
+dataset:
+  root_dir: data
+  strict: true
+
+parameters:
+  order: [R, A, H, L, C, dc]
+  units:
+    R: mm
+    A: count
+    H: mm
+    L: mm
+    C: pF
+    dc: dimensionless
+  cst:
+    R:
+      name: R
+      scale: 1.0
+    A:
+      name: A
+      scale: 1.0
+    H:
+      name: H
+      scale: 1.0
+    L:
+      name: L
+      scale: 1.0
+    C:
+      name: C
+      scale: 1.0e-12
+    dc:
+      name: dc
+      scale: 1.0
+
+sampling:
+  method: scrambled_sobol
+  formula_version: cylinder_v1
+  dimension_order: [u_R, u_rho, u_L, u_C, u_dc]
+  a_values: [4, 8, 12, 16]
+  seeds:
+    '4': 42
+    '8': 43
+    '12': 44
+    '16': 45
+  candidates_per_group: 4096
+  main_per_group: 3000
+  target_valid_per_group: 3000
+  ranges:
+    R_mm: [50.0, 200.0]
+    rho: [1.5, 4.0]
+    H_mm: [80.0, 500.0]
+    L_mm: [20.0, 50.0]
+    C_pf: [5.0, 210.0]
+    dc: [0.30, 0.60]
+
+frequency:
+  start_mhz: 0.0
+  stop_mhz: 200.0
+  points: 2001
+  step_mhz: 0.1
+  target_mhz: 63.8
+  tolerance_mhz: 1.0e-6
+
+outputs:
+  flatten_order: field_probe_frequency
+  result_component: Abs
+  fields:
+    h:
+      expected_probes: 31
+      tree_include: [Probes, H-Field]
+      output_template: fields/H/H_{index03}.txt
+    e:
+      expected_probes: 31
+      tree_include: [Probes, E-Field]
+      output_template: fields/E/E_{index03}.txt
+
+cst:
+  template_path: cylinder.cst
+  python_api_path:
+  connect_to_existing_environment: false
+  frequency_unit: MHz
+  runtime_dir: .runtime
+  set_frequency_before_solve: true
+  save_project: false
+  export_method: results_api
+  results_cache_filename: results_cache.cst
+  write_result_tree_debug: false
+  child_chunk_size: 10
+  attempts_per_child: 2
+  max_candidate_attempts: 4
+  retry_pause_seconds: 30
+  pause_every_attempts: 50
+  pause_seconds: 120
+  infrastructure_failure_limit: 3
+  watchdog_poll_seconds: 15
+  stall_no_solver_minutes: 8
+  child_timeout_minutes: 0
+  solver_process_name: Solver_HF_Tet_FD_AMD64.exe
