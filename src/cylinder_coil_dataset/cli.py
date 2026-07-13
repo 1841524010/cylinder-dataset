@@ -111,7 +111,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
-def command_preflight(config: dict[str, Any]) -> int:
+def command_preflight(config: dict[str, Any], compact: bool = False) -> int:
+    report = build_preflight_report(config)
+    if compact:
+        _print_compact_preflight(report)
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ok"] else 2
+
+
+def build_preflight_report(config: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     template = Path(config["cst"]["template_path"])
     checks.append(_path_check("CST template", template, expected="file"))
@@ -201,8 +210,7 @@ def command_preflight(config: dict[str, Any]) -> int:
         "checks": checks,
         "ok": all(bool(item["ok"]) for item in checks),
     }
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["ok"] else 2
+    return report
 
 
 def command_inspect(config: dict[str, Any], candidate_id: str) -> int:
@@ -308,6 +316,27 @@ def _plain_row(row: dict[str, Any]) -> dict[str, Any]:
         str(key): value.item() if hasattr(value, "item") else value
         for key, value in row.items()
     }
+
+
+def _print_compact_preflight(report: dict[str, Any]) -> None:
+    for item in report["checks"]:
+        mark = "OK" if item["ok"] else "FAIL"
+        name = str(item["name"])
+        detail = str(item.get("detail", ""))
+        if name == "dataset root" and item.get("free_bytes") is not None:
+            free_gb = float(item["free_bytes"]) / (1024**3)
+            detail = f"{detail} ({free_gb:.1f} GB free)"
+        elif name == "candidate plan" and "not created yet" not in detail:
+            detail = "existing plan validated"
+        print(f"  [{mark:4}] {name:<22} {detail}", flush=True)
+    model_hash = str(report.get("model_sha256") or "")
+    experiment_hash = str(report.get("experiment_sha256") or "")
+    if model_hash and experiment_hash:
+        print(
+            f"  Hashes: model={model_hash[:12]}  experiment={experiment_hash[:12]}",
+            flush=True,
+        )
+    print("  Preflight PASS" if report["ok"] else "  Preflight BLOCK", flush=True)
 
 
 if __name__ == "__main__":

@@ -92,6 +92,7 @@ def read_simulation_events(config: dict[str, Any]) -> list[dict[str, str]]:
 
 def candidate_states(config: dict[str, Any]) -> dict[str, CandidateState]:
     states: dict[str, CandidateState] = {}
+    active_attempts: set[str] = set()
     for event in read_simulation_events(config):
         candidate_id = str(event.get("candidate_id", ""))
         if not candidate_id:
@@ -101,24 +102,44 @@ def candidate_states(config: dict[str, Any]) -> dict[str, CandidateState]:
         state.last_status = status
         state.last_error = str(event.get("error", ""))
         if status == "attempt_start":
+            # A new attempt after an unterminated one proves that the previous
+            # child was interrupted or killed. It is not a sample failure.
+            if candidate_id in active_attempts:
+                state.attempts = max(0, state.attempts - 1)
             state.attempts += 1
+            active_attempts.add(candidate_id)
         elif status == "ok":
             state.completed = True
             state.rejected = False
             state.infrastructure_errors = 0
+            active_attempts.discard(candidate_id)
+        elif status == "sample_error":
+            active_attempts.discard(candidate_id)
         elif status == "rejected":
             state.rejected = True
+            active_attempts.discard(candidate_id)
         elif status == "reopened":
             state.attempts = 0
             state.rejected = False
             state.completed = False
             state.infrastructure_errors = 0
+            active_attempts.discard(candidate_id)
         elif status == "infrastructure_error":
             # Infrastructure failures do not consume a candidate's retry quota.
             # The immediately preceding attempt_start remains useful for global
             # pause accounting, but not for persistent candidate rejection.
             state.attempts = max(0, state.attempts - 1)
             state.infrastructure_errors += 1
+            active_attempts.discard(candidate_id)
+        elif status == "interrupted":
+            state.attempts = max(0, state.attempts - 1)
+            active_attempts.discard(candidate_id)
+
+    # An abrupt IDE stop cannot append an "interrupted" event. A trailing
+    # attempt_start/solver_start is therefore treated as an interrupted attempt
+    # when rebuilding persistent state on resume.
+    for candidate_id in active_attempts:
+        states[candidate_id].attempts = max(0, states[candidate_id].attempts - 1)
     return states
 
 
@@ -130,11 +151,12 @@ def count_solver_start_events(config: dict[str, Any]) -> int:
     return sum(1 for row in read_simulation_events(config) if row.get("status") == "solver_start")
 
 
-def supervisor_log(config: dict[str, Any], message: str) -> None:
+def supervisor_log(config: dict[str, Any], message: str, console: bool = False) -> None:
     path = dataset_paths(config)["supervisor_log"]
     path.parent.mkdir(parents=True, exist_ok=True)
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} | {message}"
-    print(f"Supervisor: {line}", flush=True)
+    if console:
+        print(f"Supervisor: {line}", flush=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
 

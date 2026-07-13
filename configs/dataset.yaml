@@ -91,6 +91,7 @@ cst:
   pause_every_attempts: 50
   pause_seconds: 120
   infrastructure_failure_limit: 3
+  progress_refresh_seconds: 2
   watchdog_poll_seconds: 15
   stall_no_solver_minutes: 8
   child_timeout_minutes: 0

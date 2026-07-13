@@ -18,6 +18,7 @@
 4. 如果候选计划已经存在，严格校验计划、模型哈希和实验哈希并复用；绝不自动覆盖或重新生成。
 5. 调用现有 supervisor 开始全量运行；已有合格 raw 样本通过快速恢复检查后跳过。
 6. 保持现有单写入者锁、事务发布、同 `A` reserve、重试上限、失败诊断和安全暂停机制。
+7. 结果树 schema 尚未冻结时，首个监督子进程只运行 1 个候选；若没有产出严格合格样本则立即停止，避免连续消耗候选。
 
 默认流程不会运行数据后处理、数据划分、归一化、模型训练或 GitHub 同步，也不会永久保存样本 CST 工程。
 
@@ -51,6 +52,14 @@ python run_dataset.py retry-rejected --candidate-id <ID> --reason <原因>
 
 根总控只保留约一屏可读的流程编排，不复制 CST 单样本执行或 supervisor 内部实现；后续底层修复仍只有一个逻辑来源。
 
+## 中断与进程生命周期
+
+- supervisor 与子 Python 保持在同一控制台进程组，确保 `Ctrl+C` 同时到达两者。
+- Windows 使用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 管理子 Python 及其后代；IDE 强制结束总控时，操作系统关闭 Job handle 并终止对应 CST Design Environment 与 Solver。
+- 子进程仍在 `finally` 中关闭当前 CST project 和 Design Environment。
+- 已记录 `attempt_start/solver_start` 但没有终态的尾部尝试，以及显式 `interrupted` 尝试，恢复时不占用候选失败额度。
+- 不按进程名全局结束其他 CST 会话。
+
 ## 错误与安全行为
 
 - 预检失败：不生成计划，不启动 CST，返回非零退出码。
@@ -58,7 +67,7 @@ python run_dataset.py retry-rejected --candidate-id <ID> --reason <原因>
 - 计划缺失但 raw 样本、结果树 schema 或运行日志已经存在：视为研究产物冲突，停止且不创建新计划。
 - raw 数据冲突：沿用 supervisor 的冲突停止规则。
 - 已有有效计划：直接续跑，不要求用户添加 `--skip-plan`。
-- 用户按 `Ctrl+C`：退出；再次直接运行 `run_dataset.py` 即可恢复。
+- 用户按 `Ctrl+C` 或 IDE 停止：总控及其 CST 子进程树一起退出；再次直接运行 `run_dataset.py` 即可恢复。
 - 同时启动第二个总控：运行锁拒绝第二个写入者。
 
 ## 测试与验收

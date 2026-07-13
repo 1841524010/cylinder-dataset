@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -33,7 +32,7 @@ def run_dataset(config_path: str | Path | None = None) -> int:
     print("=" * 72, flush=True)
 
     print("\n[1/3] Read-only preflight", flush=True)
-    preflight_code = command_preflight(config)
+    preflight_code = command_preflight(config, compact=True)
     if preflight_code != 0:
         print("Preflight failed; candidate plan and CST were not started.", file=sys.stderr)
         return preflight_code
@@ -67,19 +66,11 @@ def run_dataset(config_path: str | Path | None = None) -> int:
             "must either both exist or both be absent; nothing was overwritten"
         )
     print(
-        json.dumps(
-            {
-                "action": plan_action,
-                "rows": int(len(plan)),
-                "plan_path": str(paths["plan"]),
-                "plan_sha256": metadata["plan_sha256"],
-                "experiment_sha256": metadata["experiment_sha256"],
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
+        f"  Plan: {plan_action} | candidates={len(plan)} | "
+        f"sha256={str(metadata['plan_sha256'])[:12]}",
         flush=True,
     )
+    print(f"  Path: {paths['plan']}", flush=True)
 
     print("\n[3/3] Start or resume supervised CST simulation", flush=True)
     print("Press Ctrl+C to stop safely; run this file again to resume.\n", flush=True)

@@ -41,7 +41,7 @@ def test_no_arguments_create_plan_once_then_start_supervisor(
 
     monkeypatch.setattr(controller, "load_config", lambda _path=None: config)
     monkeypatch.setattr(controller, "dataset_paths", lambda _config: paths)
-    monkeypatch.setattr(controller, "command_preflight", lambda _config: 0)
+    monkeypatch.setattr(controller, "command_preflight", lambda _config, compact=False: 0)
     monkeypatch.setattr(
         controller,
         "generate_candidate_plan",
@@ -72,7 +72,7 @@ def test_existing_plan_is_validated_and_reused(monkeypatch, tmp_path: Path) -> N
 
     monkeypatch.setattr(controller, "load_config", lambda _path=None: config)
     monkeypatch.setattr(controller, "dataset_paths", lambda _config: paths)
-    monkeypatch.setattr(controller, "command_preflight", lambda _config: 0)
+    monkeypatch.setattr(controller, "command_preflight", lambda _config, compact=False: 0)
     monkeypatch.setattr(
         controller,
         "generate_candidate_plan",
@@ -101,7 +101,7 @@ def test_failed_preflight_does_not_create_plan_or_start_cst(
     paths = _paths(tmp_path)
     monkeypatch.setattr(controller, "load_config", lambda _path=None: config)
     monkeypatch.setattr(controller, "dataset_paths", lambda _config: paths)
-    monkeypatch.setattr(controller, "command_preflight", lambda _config: 2)
+    monkeypatch.setattr(controller, "command_preflight", lambda _config, compact=False: 2)
     monkeypatch.setattr(
         controller,
         "generate_candidate_plan",
@@ -126,7 +126,7 @@ def test_missing_plan_with_existing_raw_data_is_not_recreated(
     sample.mkdir(parents=True)
     monkeypatch.setattr(controller, "load_config", lambda _path=None: config)
     monkeypatch.setattr(controller, "dataset_paths", lambda _config: paths)
-    monkeypatch.setattr(controller, "command_preflight", lambda _config: 0)
+    monkeypatch.setattr(controller, "command_preflight", lambda _config, compact=False: 0)
     monkeypatch.setattr(
         controller,
         "generate_candidate_plan",

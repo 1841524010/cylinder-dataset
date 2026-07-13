@@ -44,6 +44,13 @@ INFRASTRUCTURE_MARKERS = (
     "no space left",
     "disk full",
 )
+RESOURCE_EXHAUSTION_MARKERS = (
+    "not enough memory",
+    "out of memory",
+    "could not compute preconditioner",
+)
+EXIT_INFRASTRUCTURE = 75
+EXIT_RESOURCE_EXHAUSTED = 76
 
 
 class SampleRunError(RuntimeError):
@@ -52,6 +59,10 @@ class SampleRunError(RuntimeError):
 
 class InfrastructureError(RuntimeError):
     """A machine, CST API, license, path or filesystem failure."""
+
+
+class ResourceExhaustedError(InfrastructureError):
+    """A fatal RAM or solver-resource shortage that should stop the batch."""
 
 
 class DataConflictError(InfrastructureError):
@@ -284,26 +295,24 @@ class CSTBatchRunner:
         stop = float(frequency["stop_mhz"])
         points = int(frequency["points"])
         unit = str(self.cst_cfg.get("frequency_unit", "MHz"))
-        script = f'''Sub Main
-With Units
+        script = f'''With Units
     .Frequency "{unit}"
 End With
 With Solver
     .FrequencyRange "{start}", "{stop}"
 End With
 With FDSolver
-    .SetNumberOfResultDataSamples "{points}"
+    .SetNumberOfResultDataSamples {points}
     .SetResultDataSamplingMode "Frequency (linear)"
 End With
-End Sub
 '''
-        self._execute_vba(script)
+        self._add_model3d_history("Configure cylinder dataset frequency grid", script)
 
     def _update_probe_interpolation_settings(self) -> None:
         points = int(self.config["frequency"]["points"])
         script = f'''Sub Main
 With FDSolver
-    .SetNumberOfResultDataSamples "{points}"
+    .SetNumberOfResultDataSamples {points}
     .SetResultDataSamplingMode "Frequency (linear)"
     .UpdateInterpolationSettings "1D Results/Probes"
 End With
@@ -400,7 +409,18 @@ End Sub
     def _execute_vba(self, script: str) -> None:
         if self.mws is None:
             raise InfrastructureError("CST project is not open")
-        self.mws.schematic.execute_vba_code(script)
+        execute = getattr(self.mws.model3d, "_execute_vba_code", None)
+        if not callable(execute):
+            raise InfrastructureError("CST model3d API does not expose _execute_vba_code")
+        execute(script)
+
+    def _add_model3d_history(self, label: str, script: str) -> None:
+        if self.mws is None:
+            raise InfrastructureError("CST project is not open")
+        add_to_history = getattr(self.mws.model3d, "add_to_history", None)
+        if not callable(add_to_history):
+            raise InfrastructureError("CST model3d API does not expose add_to_history")
+        add_to_history(label, script)
 
     def _save_project(self, path: Path) -> None:
         if self.mws is None:
@@ -478,7 +498,11 @@ def run_child_candidates(
             experiment_hash=experiment_hash,
             runtime_hash=runtime_hash,
         )
-        return 75
+        return (
+            EXIT_RESOURCE_EXHAUSTED
+            if isinstance(classified, ResourceExhaustedError)
+            else EXIT_INFRASTRUCTURE
+        )
 
     try:
         for row in row_list:
@@ -513,7 +537,11 @@ def run_child_candidates(
                             experiment_hash=experiment_hash,
                             runtime_hash=runtime_hash,
                         )
-                        return 75
+                        return (
+                            EXIT_RESOURCE_EXHAUSTED
+                            if isinstance(classified, ResourceExhaustedError)
+                            else EXIT_INFRASTRUCTURE
+                        )
                     append_simulation_event(
                         config,
                         row,
@@ -529,6 +557,18 @@ def run_child_candidates(
                             float(config["cst"].get("retry_pause_seconds", 0))
                         )
                     continue
+                except BaseException as exc:
+                    append_simulation_event(
+                        config,
+                        row,
+                        "interrupted",
+                        attempt_number=attempt_number,
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                        experiment_hash=experiment_hash,
+                        runtime_hash=runtime_hash,
+                    )
+                    raise
                 append_simulation_event(
                     config,
                     row,
@@ -547,6 +587,8 @@ def classify_exception(exc: Exception) -> Exception:
     if isinstance(exc, (InfrastructureError, SampleRunError, QualityError)):
         return exc
     text = " ".join(str(exc).lower().split())
+    if any(marker in text for marker in RESOURCE_EXHAUSTION_MARKERS):
+        return ResourceExhaustedError(str(exc))
     if isinstance(exc, (FileNotFoundError, PermissionError, OSError)):
         return InfrastructureError(str(exc))
     if any(marker in text for marker in INFRASTRUCTURE_MARKERS):
