@@ -1,5 +1,7 @@
 # Cylinder 数据集运行代码库实施计划
 
+> 历史文档：本计划已由 `2026-07-14-cylinder-6d-sobol-implementation.md` 取代，仅保留用于变更追溯，不作为当前实现或运行依据。
+
 依据：`docs/superpowers/specs/2026-07-13-cylinder-dataset-runner-design.md`
 
 ## 阶段 1：项目与配置骨架

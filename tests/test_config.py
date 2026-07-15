@@ -17,6 +17,17 @@ def test_approved_parameter_and_frequency_contract(test_config: dict) -> None:
     validate_config(test_config)
     assert test_config["parameters"]["order"] == ["R", "A", "H", "L", "C", "dc"]
     assert test_config["parameters"]["cst"]["C"]["scale"] == 1.0e-12
+    assert test_config["sampling"]["dimension_order"] == [
+        "u_R",
+        "u_A",
+        "u_rho",
+        "u_L",
+        "u_C",
+        "u_dc",
+    ]
+    assert test_config["sampling"]["seed"] == 42
+    assert test_config["sampling"]["candidates_total"] == 16384
+    assert test_config["sampling"]["target_valid_total"] == 12000
     assert test_config["frequency"] == {
         "start_mhz": 0.0,
         "stop_mhz": 200.0,

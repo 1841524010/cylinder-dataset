@@ -9,7 +9,7 @@ SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from cylinder_coil_dataset.cli import command_preflight, main as cli_main  # noqa: E402
+from cylinder_coil_dataset.cli import build_preflight_report, main as cli_main  # noqa: E402
 from cylinder_coil_dataset.config import dataset_paths, load_config  # noqa: E402
 from cylinder_coil_dataset.sampling import (  # noqa: E402
     generate_candidate_plan,
@@ -23,26 +23,23 @@ def run_dataset(config_path: str | Path | None = None) -> int:
     config = load_config(config_path)
     paths = dataset_paths(config)
 
-    print("=" * 72, flush=True)
-    print("Cylinder CST dataset one-click controller", flush=True)
-    print(f"Config : {config['_config_paths'][-1]}", flush=True)
-    print(f"Model  : {config['cst']['template_path']}", flush=True)
-    print(f"Output : {paths['root']}", flush=True)
-    print("Mode   : supervised full run with automatic resume", flush=True)
-    print("=" * 72, flush=True)
+    report = build_preflight_report(config)
+    if not report["ok"]:
+        print("Cylinder CST dataset", flush=True)
+        print(f"Model     : {config['cst']['template_path']}", flush=True)
+        print(f"Output    : {paths['root']}", flush=True)
+        print("Preflight : BLOCK", flush=True)
+        for item in report["checks"]:
+            if not item["ok"]:
+                print(f"  - {item['name']}: {item.get('detail', '')}", flush=True)
+        print("CST was not started and existing dataset artifacts were not modified.", flush=True)
+        return 2
 
-    print("\n[1/3] Read-only preflight", flush=True)
-    preflight_code = command_preflight(config, compact=True)
-    if preflight_code != 0:
-        print("Preflight failed; candidate plan and CST were not started.", file=sys.stderr)
-        return preflight_code
-
-    print("\n[2/3] Candidate plan", flush=True)
     plan_exists = paths["plan"].is_file()
     metadata_exists = paths["plan_metadata"].is_file()
     if plan_exists and metadata_exists:
         plan, metadata = validate_plan_files(config)
-        plan_action = "validated and reused"
+        plan_action = "reuse"
     elif not plan_exists and not metadata_exists:
         existing_artifacts = [
             path
@@ -53,27 +50,35 @@ def run_dataset(config_path: str | Path | None = None) -> int:
             if path.exists()
         ]
         raw_has_samples = paths["raw"].is_dir() and any(paths["raw"].iterdir())
-        if raw_has_samples or existing_artifacts:
+        staging_has_items = paths["staging"].is_dir() and any(paths["staging"].iterdir())
+        if raw_has_samples or staging_has_items or existing_artifacts:
             raise RuntimeError(
-                "candidate plan is missing but raw samples or run state already exist; "
+                "candidate plan is missing but raw samples, staging data, or run state "
+                "already exist; "
                 "refusing to create a new plan over research artifacts"
             )
         plan, metadata = generate_candidate_plan(config)
-        plan_action = "created once"
+        plan_action = "created"
     else:
         raise RuntimeError(
             "candidate plan is incomplete: candidate_plan.csv and plan_metadata.json "
             "must either both exist or both be absent; nothing was overwritten"
         )
+    cst_config = config.get("cst", {})
+    config_source = config.get("_config_paths", [""])[-1]
+    print("Cylinder CST dataset builder", flush=True)
+    print(f"Config : {config_source}", flush=True)
+    print(f"Output : {paths['root']}", flush=True)
+    print(f"Plan   : {plan_action} {paths['plan']}", flush=True)
     print(
-        f"  Plan: {plan_action} | candidates={len(plan)} | "
-        f"sha256={str(metadata['plan_sha256'])[:12]}",
+        "Supervisor: "
+        f"rows=1-{len(plan)}, "
+        f"target_valid={int(config['sampling']['target_valid_total'])}, "
+        f"chunk_size={int(cst_config.get('child_chunk_size', 10))}, "
+        f"pause_every={int(cst_config.get('pause_every_attempts', 0))}, "
+        f"pause_seconds={float(cst_config.get('pause_seconds', 0)):g}s",
         flush=True,
     )
-    print(f"  Path: {paths['plan']}", flush=True)
-
-    print("\n[3/3] Start or resume supervised CST simulation", flush=True)
-    print("Press Ctrl+C to stop safely; run this file again to resume.\n", flush=True)
     return run_supervisor(config)
 
 

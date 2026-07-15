@@ -1,5 +1,7 @@
 # Cylinder 超材料线圈数据集运行代码库设计规格
 
+> 历史文档：本规格已由 `2026-07-14-cylinder-6d-sobol-controller-design.md` 取代，仅保留用于变更追溯，不作为当前实现或运行依据。
+
 日期：2026-07-13  
 状态：用户已批准，等待书面规格复核  
 适用仓库：`E:/pycharm-code/cylinder-dataset`

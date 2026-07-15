@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.pytest_tmp/
+.docx_qa/
 .mypy_cache/
 .ruff_cache/
 .coverage
@@ -36,6 +38,7 @@ configs/*.local.yaml
 *.lok
 .runtime/
 .cst_cache/
+work/
 
 # Generated dataset artifacts
 data/
@@ -47,9 +50,9 @@ data/
 
 # Local documents, logs and temporary files
 *.docx
+!cylinder数据集构建指南.docx
 *.log
 *.tmp
 *.bak
 *.swp
 ~$*
-

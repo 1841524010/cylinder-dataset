@@ -174,11 +174,35 @@ class CSTBatchRunner:
         started_at = datetime.now(timezone.utc).isoformat()
         published = False
         try:
+            append_simulation_event(
+                self.config,
+                row,
+                "open_project",
+                attempt_number=attempt_number,
+                experiment_hash=self.experiment_hash,
+                runtime_hash=self.runtime_hash,
+            )
             work_project = work_dir / f"{candidate_id}.cst"
             shutil.copy2(Path(self.cst_cfg["template_path"]), work_project)
             self._open_project(work_project)
+            append_simulation_event(
+                self.config,
+                row,
+                "set_parameters",
+                attempt_number=attempt_number,
+                experiment_hash=self.experiment_hash,
+                runtime_hash=self.runtime_hash,
+            )
             dataset_params, cst_params = self._set_parameters(row)
             if bool(self.cst_cfg.get("set_frequency_before_solve", True)):
+                append_simulation_event(
+                    self.config,
+                    row,
+                    "set_frequency",
+                    attempt_number=attempt_number,
+                    experiment_hash=self.experiment_hash,
+                    runtime_hash=self.runtime_hash,
+                )
                 self._set_frequency_range()
             append_simulation_event(
                 self.config,
@@ -191,8 +215,24 @@ class CSTBatchRunner:
             if not self._run_solver():
                 raise SampleRunError("CST solver reported failure")
             self._update_probe_interpolation_settings()
+            append_simulation_event(
+                self.config,
+                row,
+                "export_results",
+                attempt_number=attempt_number,
+                experiment_hash=self.experiment_hash,
+                runtime_hash=self.runtime_hash,
+            )
             selected, cst_version = self._export_all_probes(stage_dir, work_dir)
             _write_selected_tree_files(stage_dir, selected)
+            append_simulation_event(
+                self.config,
+                row,
+                "validate_results",
+                attempt_number=attempt_number,
+                experiment_hash=self.experiment_hash,
+                runtime_hash=self.runtime_hash,
+            )
             qa = strict_validate_sample(stage_dir, self.config, plan_row=row)
             # Freeze the result-tree order only after the first sample passes
             # numeric and structural QA, so a bad export cannot define schema.
@@ -206,7 +246,8 @@ class CSTBatchRunner:
                 (stage_dir / "available_0d_1d_tree_items.txt").unlink(missing_ok=True)
             qa_metadata = _qa_metadata(qa)
             metadata = {
-                "schema_version": "cylinder_sample_v1",
+                "schema_version": "cylinder_sample_v2",
+                "sample_id": candidate_id,
                 "candidate_id": candidate_id,
                 "status": "valid",
                 "parameter_order": PARAMETER_ORDER,
@@ -217,6 +258,15 @@ class CSTBatchRunner:
                 "sobol_seed": int(row["sobol_seed"]),
                 "sobol_index": int(row["sobol_index"]),
                 "candidate_role": str(row["candidate_role"]),
+                "sobol": {
+                    "seed": int(row["sobol_seed"]),
+                    "index": int(row["sobol_index"]),
+                    "dimension_order": list(self.config["sampling"]["dimension_order"]),
+                    "unit_coordinates": {
+                        name: float(row[name])
+                        for name in self.config["sampling"]["dimension_order"]
+                    },
+                },
                 "model_path": str(Path(self.cst_cfg["template_path"]).resolve()),
                 "model_sha256": self.model_hash,
                 "experiment_sha256": self.experiment_hash,

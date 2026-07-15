@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -80,3 +81,79 @@ def test_forbidden_tree_component_does_not_fill_missing_abs(test_config: dict) -
     items.remove("0D/1D Results\\Probes\\H-Field\\H_031 (Abs)")
     with pytest.raises(QualityError, match="expected exactly 31"):
         select_result_tree_items(items, "h", test_config)
+
+
+def test_strict_metadata_tracks_all_six_sobol_coordinates(
+    test_config: dict,
+    tmp_path: Path,
+) -> None:
+    sample = tmp_path / "sample"
+    _write_valid_sample(sample, test_config)
+    row = {
+        "candidate_id": "sample_000001",
+        "candidate_role": "main",
+        "sobol_seed": 42,
+        "sobol_index": 0,
+        "u_R": 0.1,
+        "u_A": 0.2,
+        "u_rho": 0.3,
+        "u_L": 0.4,
+        "u_C": 0.5,
+        "u_dc": 0.6,
+        "R": 100.0,
+        "A": 4,
+        "H": 200.0,
+        "L": 30.0,
+        "C": 50.0,
+        "dc": 0.45,
+    }
+    metadata = {
+        "schema_version": "cylinder_sample_v2",
+        "status": "valid",
+        "candidate_id": row["candidate_id"],
+        "sample_id": row["candidate_id"],
+        "candidate_role": row["candidate_role"],
+        "model_sha256": "model-hash",
+        "experiment_sha256": "experiment-hash",
+        "sobol": {
+            "seed": row["sobol_seed"],
+            "index": row["sobol_index"],
+            "unit_coordinates": {
+                name: row[name]
+                for name in ("u_R", "u_A", "u_rho", "u_L", "u_C", "u_dc")
+            },
+        },
+        "parameters_dataset": {
+            name: row[name]
+            for name in ("R", "A", "H", "L", "C", "dc")
+        },
+    }
+    metadata_path = sample / "metadata.json"
+    metadata_path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    strict_validate_sample(
+        sample,
+        test_config,
+        plan_row=row,
+        require_metadata=True,
+        expected_model_sha256="model-hash",
+        expected_experiment_sha256="experiment-hash",
+    )
+
+    metadata["sobol"]["unit_coordinates"]["u_A"] = 0.25
+    metadata_path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(QualityError, match="metadata u_A=.*differs from plan"):
+        strict_validate_sample(
+            sample,
+            test_config,
+            plan_row=row,
+            require_metadata=True,
+            expected_model_sha256="model-hash",
+            expected_experiment_sha256="experiment-hash",
+        )

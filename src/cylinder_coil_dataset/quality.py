@@ -150,6 +150,8 @@ def strict_validate_sample(
     metadata_path = root / "metadata.json"
     if require_metadata:
         metadata = read_metadata(root)
+        if metadata.get("schema_version") != "cylinder_sample_v2":
+            raise QualityError("metadata.schema_version must be 'cylinder_sample_v2'")
         if metadata.get("status") != "valid":
             raise QualityError("metadata.status must be 'valid'")
         _validate_metadata_identity(
@@ -199,6 +201,8 @@ def fast_sample_complete(
         return False, "sample directory missing"
     try:
         metadata = read_metadata(root)
+        if metadata.get("schema_version") != "cylinder_sample_v2":
+            return False, "metadata.schema_version is not cylinder_sample_v2"
         if metadata.get("status") != "valid":
             return False, "metadata.status is not valid"
         _validate_metadata_identity(
@@ -241,7 +245,7 @@ def freeze_or_validate_result_tree_schema(
     validate_selected_tree_items(selected, config)
     path = dataset_paths(config)["result_tree_schema"]
     payload = {
-        "schema_version": "cylinder_result_tree_v1",
+        "schema_version": "cylinder_result_tree_v2",
         "model_sha256": model_hash,
         "experiment_sha256": experiment_hash,
         "result_component": config["outputs"]["result_component"],
@@ -280,6 +284,10 @@ def load_result_tree_schema(
         payload = json.load(handle)
     if not isinstance(payload, dict):
         raise QualityError(f"result-tree schema must be an object: {path}")
+    if payload.get("schema_version") != "cylinder_result_tree_v2":
+        raise QualityError(
+            "incompatible result-tree schema; expected cylinder_result_tree_v2"
+        )
     validate_selected_tree_items(payload.get("selected_tree_items", {}), config)
     if expected_model_sha256 and payload.get("model_sha256") != expected_model_sha256:
         raise QualityError("result-tree schema model_sha256 mismatch")
@@ -316,8 +324,31 @@ def _validate_metadata_identity(
         raise QualityError("metadata experiment_sha256 mismatch")
     if plan_row is None:
         return
-    if str(metadata.get("candidate_id")) != str(plan_row["candidate_id"]):
+    candidate_id = str(plan_row["candidate_id"])
+    if str(metadata.get("candidate_id")) != candidate_id:
         raise QualityError("metadata candidate_id mismatch")
+    if str(metadata.get("sample_id")) != candidate_id:
+        raise QualityError("metadata sample_id mismatch")
+    if str(metadata.get("candidate_role")) != str(plan_row["candidate_role"]):
+        raise QualityError("metadata candidate_role mismatch")
+    sobol = metadata.get("sobol", {})
+    if not isinstance(sobol, dict):
+        raise QualityError("metadata sobol block is missing")
+    if int(sobol.get("seed", -1)) != int(plan_row["sobol_seed"]):
+        raise QualityError("metadata sobol seed mismatch")
+    if int(sobol.get("index", -1)) != int(plan_row["sobol_index"]):
+        raise QualityError("metadata sobol index mismatch")
+    unit_coordinates = sobol.get("unit_coordinates", {})
+    if not isinstance(unit_coordinates, dict):
+        raise QualityError("metadata Sobol unit coordinates are missing")
+    for name in ("u_R", "u_A", "u_rho", "u_L", "u_C", "u_dc"):
+        try:
+            actual = float(unit_coordinates[name])
+            expected = float(plan_row[name])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise QualityError(f"metadata Sobol coordinate missing or invalid: {name}") from exc
+        if not np.isclose(actual, expected, rtol=1e-12, atol=1e-12):
+            raise QualityError(f"metadata {name}={actual} differs from plan value {expected}")
     params = metadata.get("parameters_dataset", {})
     for name in ("R", "A", "H", "L", "C", "dc"):
         try:

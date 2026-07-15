@@ -44,11 +44,48 @@ class SupervisorError(RuntimeError):
 
 
 class ReserveExhaustedError(SupervisorError):
-    """A group cannot reach its target after all reserves are terminal."""
+    """The global valid target cannot be reached from the frozen pool."""
 
 
 class RawDataConflictError(SupervisorError):
     """A raw sample directory exists but cannot be safely resumed."""
+
+
+def _taskkill_image(process_name: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["taskkill", "/F", "/T", "/IM", process_name],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+
+
+def _cleanup_cst_processes_on_start(config: dict[str, Any]) -> None:
+    cst_config = config.get("cst", {})
+    if not bool(cst_config.get("supervisor_cleanup_cst_processes_on_start", False)):
+        return
+    supervisor_log(config, "cleanup CST processes after start", console=True)
+    if os.name != "nt":
+        supervisor_log(
+            config,
+            "cleanup skipped: taskkill is only available on Windows",
+            console=True,
+        )
+        return
+
+    for process_name in cst_config["supervisor_cleanup_process_names"]:
+        result = _taskkill_image(str(process_name))
+        supervisor_log(
+            config,
+            f"taskkill image={process_name} returncode={result.returncode}",
+            console=True,
+        )
+        if result.returncode not in (0, 128):
+            detail = " ".join((result.stderr or result.stdout or "taskkill failed").split())
+            raise SupervisorError(
+                f"could not clean up CST process {process_name}: {detail}"
+            )
 
 
 @dataclass
@@ -61,15 +98,13 @@ class PlanScan:
 
 
 class ConsoleProgress:
-    """Single-line PyCharm-friendly progress display for long CST runs."""
+    """Breast-runner-style stage lines for long CST runs."""
 
     def __init__(self, config: dict[str, Any], width: int = 28) -> None:
-        self.a_values = [int(value) for value in config["sampling"]["a_values"]]
-        self.target_per_group = int(config["sampling"]["target_valid_per_group"])
-        self.total = len(self.a_values) * self.target_per_group
+        self.total = int(config["sampling"]["target_valid_total"])
         self.width = width
-        self.last_width = 0
-        self.active_line = False
+        self.started = time.monotonic()
+        self.last_signature: tuple[int, str] | None = None
 
     def update(
         self,
@@ -77,42 +112,25 @@ class ConsoleProgress:
         status: str,
         live_completed_ids: set[str] | None = None,
     ) -> None:
-        completed_by_a = {
-            value: int(scan.completed_by_a[value])
-            for value in self.a_values
-        }
-        for candidate_id in live_completed_ids or set():
-            if candidate_id in scan.completed_ids:
-                continue
-            try:
-                a_value = int(candidate_id[1:3])
-            except (TypeError, ValueError):
-                continue
-            if a_value in completed_by_a:
-                completed_by_a[a_value] += 1
-        completed = sum(completed_by_a.values())
+        completed = len(scan.completed_ids.union(live_completed_ids or set()))
+        completed = min(completed, self.total)
         fraction = completed / self.total if self.total else 1.0
-        filled = min(self.width, int(round(self.width * fraction)))
-        bar = "#" * filled + "-" * (self.width - filled)
-        groups = " ".join(
-            f"A{value}={completed_by_a[value]}/{self.target_per_group}"
-            for value in self.a_values
+        filled = min(self.width, int(self.width * fraction))
+        bar = "#" * filled + "." * (self.width - filled)
+        clean_status = " ".join(str(status).split())[:96]
+        signature = (completed, clean_status)
+        if signature == self.last_signature:
+            return
+        elapsed = time.monotonic() - self.started
+        print(
+            f"[{completed:5d}/{self.total} {bar} {fraction * 100:5.1f}% "
+            f"{elapsed:7.1f}s] {clean_status}",
+            flush=True,
         )
-        clean_status = " ".join(str(status).split())[:76]
-        line = (
-            f"[{bar}] {completed:5d}/{self.total} {fraction * 100:6.2f}% | "
-            f"{groups} | {clean_status}"
-        )
-        padding = " " * max(0, self.last_width - len(line))
-        print(f"\r{line}{padding}", end="", flush=True)
-        self.last_width = len(line)
-        self.active_line = True
+        self.last_signature = signature
 
     def newline(self) -> None:
-        if self.active_line:
-            print(flush=True)
-            self.active_line = False
-            self.last_width = 0
+        return None
 
 
 def scan_plan(
@@ -134,6 +152,46 @@ def scan_plan(
     rejected_by_a = {int(value): 0 for value in config["sampling"]["a_values"]}
     pending_by_a = {int(value): 0 for value in config["sampling"]["a_values"]}
     conflicts: list[dict[str, str]] = []
+    planned_ids = set(plan["candidate_id"].astype(str))
+
+    conflicting_log_ids: set[str] = set()
+    for event in read_simulation_events(config):
+        candidate_id = str(event.get("candidate_id", "")).strip()
+        event_experiment_hash = str(event.get("experiment_sha256", "")).strip()
+        reason = ""
+        if candidate_id and candidate_id not in planned_ids:
+            reason = "simulation-log entry is not present in the frozen v2 candidate plan"
+        elif event_experiment_hash and event_experiment_hash != experiment_hash:
+            reason = "simulation-log entry has a different experiment_sha256"
+        if candidate_id and reason and candidate_id not in conflicting_log_ids:
+            conflicts.append(
+                {
+                    "candidate_id": candidate_id,
+                    "reason": reason,
+                }
+            )
+            conflicting_log_ids.add(candidate_id)
+
+    if paths["staging"].is_dir():
+        for item in paths["staging"].iterdir():
+            candidate_id = item.name.split("_attempt", 1)[0]
+            if "_attempt" not in item.name or candidate_id not in planned_ids:
+                conflicts.append(
+                    {
+                        "candidate_id": item.name,
+                        "reason": "staging entry is not present in the frozen v2 candidate plan",
+                    }
+                )
+
+    if paths["raw"].is_dir():
+        for item in paths["raw"].iterdir():
+            if item.name not in planned_ids:
+                conflicts.append(
+                    {
+                        "candidate_id": item.name,
+                        "reason": "raw entry is not present in the frozen v2 candidate plan",
+                    }
+                )
 
     for record in plan.to_dict(orient="records"):
         row = _plain_row(record)
@@ -229,37 +287,25 @@ def select_next_chunk(
         chunk_size = min(chunk_size, max(0, int(limit)))
     if chunk_size <= 0:
         return []
-    target = int(config["sampling"]["target_valid_per_group"])
+    target = int(config["sampling"]["target_valid_total"])
     maximum = int(config["cst"]["max_candidate_attempts"])
+    completed = len(scan.completed_ids)
+    if completed >= target:
+        return []
+    needed = target - completed
 
-    for a_value_raw in config["sampling"]["a_values"]:
-        a_value = int(a_value_raw)
-        completed = int(scan.completed_by_a[a_value])
-        if completed >= target:
-            continue
-        group = plan[plan["A"].astype(int) == a_value]
-        runnable_main = _runnable_rows(
-            group[group["candidate_role"].astype(str) == "main"],
+    for role in ("main", "reserve"):
+        runnable_rows = _runnable_rows(
+            plan[plan["candidate_role"].astype(str) == role],
             scan.completed_ids,
             states,
             maximum,
         )
-        if runnable_main:
-            return runnable_main[:chunk_size]
-
-        needed = target - completed
-        runnable_reserve = _runnable_rows(
-            group[group["candidate_role"].astype(str) == "reserve"],
-            scan.completed_ids,
-            states,
-            maximum,
-        )
-        if runnable_reserve:
-            return runnable_reserve[: min(chunk_size, needed)]
-        raise ReserveExhaustedError(
-            f"A={a_value} has {completed}/{target} valid samples and no runnable reserve"
-        )
-    return []
+        if runnable_rows:
+            return runnable_rows[: min(chunk_size, needed)]
+    raise ReserveExhaustedError(
+        f"frozen pool exhausted with {completed}/{target} strict-valid samples"
+    )
 
 
 def status_report(config: dict[str, Any]) -> dict[str, Any]:
@@ -273,8 +319,11 @@ def status_report(config: dict[str, Any]) -> dict[str, Any]:
         "model_sha256": model_hash,
         "experiment_sha256": experiment_hash,
         "completed_total": int(len(scan.completed_ids)),
+        "target_valid_total": int(config["sampling"]["target_valid_total"]),
         "completed_by_a": scan.completed_by_a,
+        "rejected_total": int(sum(scan.rejected_by_a.values())),
         "rejected_by_a": scan.rejected_by_a,
+        "pending_total": int(sum(scan.pending_by_a.values())),
         "pending_by_a": scan.pending_by_a,
         "attempt_events": count_attempt_events(config),
         "solver_starts": count_solver_start_events(config),
@@ -297,8 +346,8 @@ def run_supervisor(
     if metadata.get("experiment_sha256") != experiment_hash:
         raise SupervisorError("current experiment hash differs from candidate plan")
 
-    scan = scan_plan(config, plan, model_hash, experiment_hash)
     if dry_run:
+        scan = scan_plan(config, plan, model_hash, experiment_hash)
         chunk = select_next_chunk(config, plan, scan, limit=limit)
         print(json.dumps({"dry_run": True, "next_candidates": chunk}, ensure_ascii=False, indent=2))
         return EXIT_OK
@@ -312,11 +361,31 @@ def run_supervisor(
     next_pause_at = pause_every if pause_every > 0 else 0
     progress = ConsoleProgress(config)
     first_sample_gate = not dataset_paths(config)["result_tree_schema"].exists()
+    cycle = 0
+    scan_start_index = 0
 
     with DatasetRunLock(config, experiment_hash, runtime_hash):
+        supervisor_log(
+            config,
+            "start "
+            f"rows=1-{len(plan)}, "
+            f"target_valid={int(config['sampling']['target_valid_total'])}, "
+            f"chunk_size={int(config['cst']['child_chunk_size'])}, "
+            f"child_timeout_minutes={config['cst'].get('child_timeout_minutes') or 'none'}, "
+            f"child_stall_no_solver_minutes="
+            f"{config['cst'].get('stall_no_solver_minutes') or 'none'}, "
+            f"pause_every={pause_every}, pause_seconds={pause_seconds:g}s",
+            console=True,
+        )
+        _cleanup_cst_processes_on_start(config)
         while limit is None or launched < limit:
+            cycle += 1
+            supervisor_log(
+                config,
+                f"cycle={cycle} scan from row={scan_start_index + 1}",
+                console=True,
+            )
             scan = scan_plan(config, plan, model_hash, experiment_hash)
-            progress.update(scan, "scanning/resuming")
             mark_exhausted_candidates_rejected(
                 config,
                 plan,
@@ -324,7 +393,20 @@ def run_supervisor(
                 experiment_hash,
                 persist=True,
             )
-            scan = scan_plan(config, plan, model_hash, experiment_hash)
+            _find_resume_candidate_index(
+                config,
+                plan,
+                scan,
+                start_index=scan_start_index,
+                phase="blocked scan",
+            )
+            runnable_index = _find_resume_candidate_index(
+                config,
+                plan,
+                scan,
+                start_index=scan_start_index,
+                phase="scan",
+            )
             remaining = None if limit is None else limit - launched
             selection_limit = 1 if first_sample_gate else remaining
             try:
@@ -339,16 +421,22 @@ def run_supervisor(
                 return EXIT_RESERVE_EXHAUSTED
             if not chunk:
                 progress.newline()
-                supervisor_log(
-                    config,
-                    "all four A groups reached their valid-sample targets",
-                    console=True,
-                )
+                _print_completion_summary(config, scan)
                 return EXIT_OK
 
             ids = [str(row["candidate_id"]) for row in chunk]
-            supervisor_log(config, f"launching child chunk: {', '.join(ids)}")
-            progress.update(scan, f"launching {ids[0]} ... {ids[-1]}")
+            launch_index = _candidate_plan_index(plan, ids[0])
+            if runnable_index is not None and launch_index != runnable_index:
+                raise SupervisorError(
+                    "resume scan and global chunk selection disagree: "
+                    f"scan row={runnable_index + 1}, launch row={launch_index + 1}"
+                )
+            supervisor_log(
+                config,
+                f"cycle={cycle}, launch {ids[0]}, "
+                f"start={launch_index}, limit={len(chunk)}",
+                console=True,
+            )
             return_code = _run_child_process(config, ids, progress=progress, scan=scan)
             if return_code == EXIT_RESOURCE_EXHAUSTED:
                 progress.newline()
@@ -397,6 +485,7 @@ def run_supervisor(
             else:
                 consecutive_infrastructure_failures = 0
                 launched += len(chunk)
+                scan_start_index = launch_index
 
             if first_sample_gate:
                 if not dataset_paths(config)["result_tree_schema"].exists():
@@ -481,6 +570,7 @@ def _run_child_process(
     saw_solver = False
     last_event_signature = _event_signature(_latest_chunk_event(config, candidate_ids))
     live_completed_ids: set[str] = set()
+    raw_root = dataset_paths(config)["raw"]
     next_watchdog_check = started
     process_snapshot_supported = True
 
@@ -488,6 +578,13 @@ def _run_child_process(
         while True:
             event = _latest_chunk_event(config, candidate_ids)
             signature = _event_signature(event)
+            if progress is not None and scan is not None:
+                live_completed_ids.update(
+                    candidate_id
+                    for candidate_id in candidate_ids
+                    if candidate_id not in scan.completed_ids
+                    and (raw_root / candidate_id).is_dir()
+                )
             if progress is not None and scan is not None and signature != last_event_signature:
                 if event is not None and event.get("status") == "ok":
                     live_completed_ids.add(str(event.get("candidate_id", "")))
@@ -574,9 +671,14 @@ def _event_status_text(event: dict[str, str] | None) -> str:
     attempt = str(event.get("attempt_number", ""))
     status = str(event.get("status", ""))
     labels = {
-        "attempt_start": "preparing",
-        "solver_start": "solving",
-        "ok": "completed",
+        "attempt_start": "prepare output folder",
+        "open_project": "open isolated CST project",
+        "set_parameters": "set six parameters",
+        "set_frequency": "set frequency sweep",
+        "solver_start": "solve CST",
+        "export_results": "export H/E probe spectra",
+        "validate_results": "validate 31x2 fields",
+        "ok": "ok",
         "sample_error": "sample failed",
         "infrastructure_error": "infrastructure error",
         "rejected": "rejected",
@@ -584,8 +686,37 @@ def _event_status_text(event: dict[str, str] | None) -> str:
     label = labels.get(status, status or "working")
     detail = " ".join(str(event.get("error", "")).split())
     suffix = f" | {detail[:46]}" if detail else ""
-    attempt_text = f" attempt {attempt}" if attempt else ""
-    return f"{label}: {candidate_id}{attempt_text}{suffix}"
+    attempt_text = f" (attempt {attempt})" if attempt and status in {
+        "sample_error",
+        "infrastructure_error",
+        "rejected",
+    } else ""
+    return f"{candidate_id} | {label}{attempt_text}{suffix}"
+
+
+def _print_completion_summary(config: dict[str, Any], scan: PlanScan) -> None:
+    states = candidate_states(config)
+    attempted = len(
+        {
+            str(event.get("candidate_id", ""))
+            for event in read_simulation_events(config)
+            if event.get("status") == "attempt_start" and event.get("candidate_id")
+        }
+    )
+    rejected = sum(1 for state in states.values() if state.rejected)
+    completed = len(scan.completed_ids)
+    distribution = " ".join(
+        f"A{value}={int(scan.completed_by_a[value])}"
+        for value in sorted(scan.completed_by_a)
+    )
+    lines = [
+        f"Completed: valid={completed}, attempted={attempted}, rejected={rejected}",
+        f"A distribution: {distribution}",
+        f"Output: {dataset_paths(config)['root']}",
+    ]
+    for line in lines:
+        print(line, flush=True)
+        supervisor_log(config, line)
 
 
 def _windows_descendant_processes(root_pid: int) -> list[dict[str, Any]] | None:
@@ -639,6 +770,67 @@ def _terminate_child_tree(process: subprocess.Popen[Any]) -> None:
         process.wait(timeout=30)
     except subprocess.TimeoutExpired:
         process.kill()
+
+
+def _find_resume_candidate_index(
+    config: dict[str, Any],
+    plan: pd.DataFrame,
+    scan: PlanScan,
+    start_index: int,
+    phase: str,
+) -> int | None:
+    """Find the first globally runnable row while reporting resume milestones."""
+    if isinstance(plan, pd.DataFrame):
+        raw_records = plan.sort_values("sobol_index").to_dict(orient="records")
+    else:
+        raw_records = sorted(plan, key=lambda row: int(row["sobol_index"]))
+    records = [_plain_row(record) for record in raw_records]
+    start = max(0, int(start_index))
+    log_every = max(
+        0,
+        int(config.get("cst", {}).get("supervisor_scan_log_every", 100) or 0),
+    )
+    maximum = int(config["cst"]["max_candidate_attempts"])
+    states = candidate_states(config)
+
+    for index in range(start, len(records)):
+        if log_every and index > start and (index - start) % log_every == 0:
+            supervisor_log(
+                config,
+                f"{phase} checked through row={index + 1}",
+                console=True,
+            )
+        candidate_id = str(records[index]["candidate_id"])
+        if candidate_id in scan.completed_ids:
+            continue
+        state = states.get(candidate_id)
+        if state and (state.rejected or state.attempts >= maximum):
+            continue
+        supervisor_log(
+            config,
+            f"{phase} completed through row={index + 1}",
+            console=True,
+        )
+        return index
+
+    if records and start < len(records):
+        supervisor_log(
+            config,
+            f"{phase} completed through row={len(records)}",
+            console=True,
+        )
+    return None
+
+
+def _candidate_plan_index(plan: pd.DataFrame, candidate_id: str) -> int:
+    if isinstance(plan, pd.DataFrame):
+        records = plan.sort_values("sobol_index").to_dict(orient="records")
+    else:
+        records = sorted(plan, key=lambda row: int(row["sobol_index"]))
+    for index, record in enumerate(records):
+        if str(record["candidate_id"]) == candidate_id:
+            return index
+    raise SupervisorError(f"selected candidate is not in the frozen plan: {candidate_id}")
 
 
 def _runnable_rows(

@@ -33,17 +33,13 @@ parameters:
 
 sampling:
   method: scrambled_sobol
-  formula_version: cylinder_v1
-  dimension_order: [u_R, u_rho, u_L, u_C, u_dc]
+  formula_version: cylinder_v2_joint_6d
+  dimension_order: [u_R, u_A, u_rho, u_L, u_C, u_dc]
+  seed: 42
   a_values: [4, 8, 12, 16]
-  seeds:
-    '4': 42
-    '8': 43
-    '12': 44
-    '16': 45
-  candidates_per_group: 4096
-  main_per_group: 3000
-  target_valid_per_group: 3000
+  candidates_total: 16384
+  main_candidates: 12000
+  target_valid_total: 12000
   ranges:
     R_mm: [50.0, 200.0]
     rho: [1.5, 4.0]
@@ -86,7 +82,7 @@ cst:
   write_result_tree_debug: false
   child_chunk_size: 10
   attempts_per_child: 2
-  max_candidate_attempts: 4
+  max_candidate_attempts: 5
   retry_pause_seconds: 30
   pause_every_attempts: 50
   pause_seconds: 120
@@ -96,3 +92,13 @@ cst:
   stall_no_solver_minutes: 8
   child_timeout_minutes: 0
   solver_process_name: Solver_HF_Tet_FD_AMD64.exe
+  supervisor_scan_log_every: 100
+  supervisor_cleanup_cst_processes_on_start: true
+  supervisor_cleanup_process_names:
+    - CST DESIGN ENVIRONMENT_AMD64.exe
+    - Solver_HF_Tet_FD_AMD64.exe
+    - CSTDesignEnvironment.exe
+    - CSTStudio.exe
+    - CSTStudioSuite.exe
+    - CSTSolver.exe
+    - CSTSolverServer.exe

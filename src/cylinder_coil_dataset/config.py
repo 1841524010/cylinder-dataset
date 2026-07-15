@@ -12,8 +12,11 @@ import yaml
 
 EXPECTED_PARAMETER_ORDER = ["R", "A", "H", "L", "C", "dc"]
 EXPECTED_A_VALUES = [4, 8, 12, 16]
-EXPECTED_SEEDS = {"4": 42, "8": 43, "12": 44, "16": 45}
-EXPECTED_DIMENSION_ORDER = ["u_R", "u_rho", "u_L", "u_C", "u_dc"]
+EXPECTED_SOBOL_SEED = 42
+EXPECTED_DIMENSION_ORDER = ["u_R", "u_A", "u_rho", "u_L", "u_C", "u_dc"]
+EXPECTED_CANDIDATES_TOTAL = 16384
+EXPECTED_MAIN_CANDIDATES = 12000
+EXPECTED_TARGET_VALID_TOTAL = 12000
 EXPECTED_RANGES = {
     "R_mm": [50.0, 200.0],
     "rho": [1.5, 4.0],
@@ -38,6 +41,15 @@ EXPECTED_CST_SCALES = {
     "C": 1.0e-12,
     "dc": 1.0,
 }
+APPROVED_CST_CLEANUP_PROCESS_NAMES = [
+    "CST DESIGN ENVIRONMENT_AMD64.exe",
+    "Solver_HF_Tet_FD_AMD64.exe",
+    "CSTDesignEnvironment.exe",
+    "CSTStudio.exe",
+    "CSTStudioSuite.exe",
+    "CSTSolver.exe",
+    "CSTSolverServer.exe",
+]
 
 
 class ConfigError(ValueError):
@@ -103,18 +115,27 @@ def validate_config(config: dict[str, Any]) -> None:
     sampling = config.get("sampling", {})
     if sampling.get("method") != "scrambled_sobol":
         errors.append("sampling.method must be 'scrambled_sobol'")
-    if sampling.get("formula_version") != "cylinder_v1":
-        errors.append("sampling.formula_version must be 'cylinder_v1'")
+    if sampling.get("formula_version") != "cylinder_v2_joint_6d":
+        errors.append("sampling.formula_version must be 'cylinder_v2_joint_6d'")
     if list(sampling.get("dimension_order", [])) != EXPECTED_DIMENSION_ORDER:
         errors.append(f"sampling.dimension_order must be {EXPECTED_DIMENSION_ORDER}")
     if [int(value) for value in sampling.get("a_values", [])] != EXPECTED_A_VALUES:
         errors.append(f"sampling.a_values must be {EXPECTED_A_VALUES}")
-    actual_seeds = {str(key): int(value) for key, value in sampling.get("seeds", {}).items()}
-    if actual_seeds != EXPECTED_SEEDS:
-        errors.append(f"sampling.seeds must be {EXPECTED_SEEDS}, got {actual_seeds}")
-    _expect_int(sampling, "candidates_per_group", 4096, errors)
-    _expect_int(sampling, "main_per_group", 3000, errors)
-    _expect_int(sampling, "target_valid_per_group", 3000, errors)
+    _expect_int(sampling, "seed", EXPECTED_SOBOL_SEED, errors)
+    _expect_int(sampling, "candidates_total", EXPECTED_CANDIDATES_TOTAL, errors)
+    _expect_int(sampling, "main_candidates", EXPECTED_MAIN_CANDIDATES, errors)
+    _expect_int(sampling, "target_valid_total", EXPECTED_TARGET_VALID_TOTAL, errors)
+    legacy_sampling_keys = {
+        "seeds",
+        "candidates_per_group",
+        "main_per_group",
+        "target_valid_per_group",
+    }
+    unexpected_legacy_keys = sorted(legacy_sampling_keys.intersection(sampling))
+    if unexpected_legacy_keys:
+        errors.append(
+            "sampling contains incompatible v1 keys: " + ", ".join(unexpected_legacy_keys)
+        )
     actual_ranges = sampling.get("ranges", {})
     for name, expected_range in EXPECTED_RANGES.items():
         try:
@@ -204,6 +225,18 @@ def validate_config(config: dict[str, Any]) -> None:
         errors.append("cst.attempts_per_child must be at least 1")
     if int(cst.get("max_candidate_attempts", 0)) < int(cst.get("attempts_per_child", 1)):
         errors.append("cst.max_candidate_attempts must be >= cst.attempts_per_child")
+    try:
+        scan_log_every = int(cst.get("supervisor_scan_log_every", 0))
+    except (TypeError, ValueError):
+        scan_log_every = 0
+    if scan_log_every < 1:
+        errors.append("cst.supervisor_scan_log_every must be at least 1")
+    cleanup_names = list(cst.get("supervisor_cleanup_process_names", []))
+    if cleanup_names != APPROVED_CST_CLEANUP_PROCESS_NAMES:
+        errors.append(
+            "cst.supervisor_cleanup_process_names must match the approved "
+            "user-level CST process allowlist"
+        )
 
     dataset = config.get("dataset", {})
     if not dataset.get("root_dir"):
@@ -242,7 +275,7 @@ def model_sha256(config: dict[str, Any]) -> str:
 def experiment_definition(config: dict[str, Any], model_hash: str | None = None) -> dict[str, Any]:
     model_hash = model_hash or model_sha256(config)
     return {
-        "schema": "cylinder_experiment_v1",
+        "schema": "cylinder_experiment_v2",
         "model_sha256": model_hash,
         "parameters": copy.deepcopy(config["parameters"]),
         "sampling": copy.deepcopy(config["sampling"]),
