@@ -99,6 +99,8 @@ def test_existing_plan_is_validated_and_reused(monkeypatch, capsys, tmp_path: Pa
     assert f"Output : {paths['root']}" in output
     assert f"Plan   : reuse {paths['plan']}" in output
     assert "Supervisor: rows=1-1, target_valid=12000" in output
+    assert "chunk_size=5" in output
+    assert "resource_retry=60s, resource_failure_limit=10" in output
     assert "Resume" not in output
 
 

@@ -80,10 +80,12 @@ cst:
   export_method: results_api
   results_cache_filename: results_cache.cst
   write_result_tree_debug: false
-  child_chunk_size: 10
+  child_chunk_size: 5
   attempts_per_child: 2
   max_candidate_attempts: 5
   retry_pause_seconds: 30
+  resource_retry_pause_seconds: 60
+  resource_failure_limit: 10
   pause_every_attempts: 50
   pause_seconds: 120
   infrastructure_failure_limit: 3

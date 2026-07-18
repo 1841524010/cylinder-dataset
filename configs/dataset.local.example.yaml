@@ -3,5 +3,5 @@ dataset:
   root_dir: E:/数据集/cylinder-dataset
 
 cst:
-  template_path: E:/pycharm-code/cylinder-dataset/cylinder.cst
+  template_path: E:/CODE/cylinder-dataset/cylinder.cst
   python_api_path: D:/Program Files/CST Studio Suite 2026/AMD64/python_cst_libraries

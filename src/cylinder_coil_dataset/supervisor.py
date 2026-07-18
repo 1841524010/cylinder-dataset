@@ -355,8 +355,13 @@ def run_supervisor(
     runtime_hash = runtime_config_sha256(config)
     launched = 0
     consecutive_infrastructure_failures = 0
+    consecutive_resource_failures = 0
     pause_every = int(config["cst"]["pause_every_attempts"])
     pause_seconds = float(config["cst"]["pause_seconds"])
+    resource_retry_pause_seconds = float(
+        config["cst"].get("resource_retry_pause_seconds", 60)
+    )
+    resource_failure_limit = int(config["cst"].get("resource_failure_limit", 10))
     solver_starts_at_session_start = count_solver_start_events(config)
     next_pause_at = pause_every if pause_every > 0 else 0
     progress = ConsoleProgress(config)
@@ -374,7 +379,9 @@ def run_supervisor(
             f"child_timeout_minutes={config['cst'].get('child_timeout_minutes') or 'none'}, "
             f"child_stall_no_solver_minutes="
             f"{config['cst'].get('stall_no_solver_minutes') or 'none'}, "
-            f"pause_every={pause_every}, pause_seconds={pause_seconds:g}s",
+            f"pause_every={pause_every}, pause_seconds={pause_seconds:g}s, "
+            f"resource_retry_pause_seconds={resource_retry_pause_seconds:g}s, "
+            f"resource_failure_limit={resource_failure_limit}",
             console=True,
         )
         _cleanup_cst_processes_on_start(config)
@@ -439,14 +446,26 @@ def run_supervisor(
             )
             return_code = _run_child_process(config, ids, progress=progress, scan=scan)
             if return_code == EXIT_RESOURCE_EXHAUSTED:
+                consecutive_resource_failures += 1
                 progress.newline()
+                if consecutive_resource_failures >= resource_failure_limit:
+                    supervisor_log(
+                        config,
+                        "STOP resource exhausted after "
+                        f"{consecutive_resource_failures} consecutive failures",
+                        console=True,
+                    )
+                    return EXIT_RESOURCE_EXHAUSTED
                 supervisor_log(
                     config,
-                    "STOP resource exhausted: CST reported insufficient memory; "
-                    "free RAM or revise the CST mesh/solver setup before resuming",
+                    "resource exhausted "
+                    f"({consecutive_resource_failures}/{resource_failure_limit}); "
+                    f"auto-resume in {resource_retry_pause_seconds:g}s",
                     console=True,
                 )
-                return EXIT_RESOURCE_EXHAUSTED
+                scan_start_index = 0
+                time.sleep(resource_retry_pause_seconds)
+                continue
             if first_sample_gate and return_code != EXIT_OK:
                 progress.newline()
                 supervisor_log(
@@ -484,6 +503,7 @@ def run_supervisor(
                     return EXIT_INFRASTRUCTURE
             else:
                 consecutive_infrastructure_failures = 0
+                consecutive_resource_failures = 0
                 launched += len(chunk)
                 scan_start_index = launch_index
 

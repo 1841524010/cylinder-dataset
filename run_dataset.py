@@ -74,9 +74,12 @@ def run_dataset(config_path: str | Path | None = None) -> int:
         "Supervisor: "
         f"rows=1-{len(plan)}, "
         f"target_valid={int(config['sampling']['target_valid_total'])}, "
-        f"chunk_size={int(cst_config.get('child_chunk_size', 10))}, "
+        f"chunk_size={int(cst_config.get('child_chunk_size', 5))}, "
         f"pause_every={int(cst_config.get('pause_every_attempts', 0))}, "
-        f"pause_seconds={float(cst_config.get('pause_seconds', 0)):g}s",
+        f"pause_seconds={float(cst_config.get('pause_seconds', 0)):g}s, "
+        "resource_retry="
+        f"{float(cst_config.get('resource_retry_pause_seconds', 60)):g}s, "
+        f"resource_failure_limit={int(cst_config.get('resource_failure_limit', 10))}",
         flush=True,
     )
     return run_supervisor(config)

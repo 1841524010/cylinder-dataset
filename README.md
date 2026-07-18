@@ -22,7 +22,7 @@
 
 ## 路径与本机配置
 
-代码仓库：`E:\pycharm-code\cylinder-dataset`
+代码仓库：`E:\CODE\cylinder-dataset`
 
 数据根目录：`E:\数据集\cylinder-dataset`
 
@@ -62,15 +62,15 @@ python run_dataset.py
 
 ```text
 Cylinder CST dataset builder
-Config : E:\pycharm-code\cylinder-dataset\configs\dataset.local.yaml
+Config : E:\CODE\cylinder-dataset\configs\dataset.local.yaml
 Output : E:\数据集\cylinder-dataset
 Plan   : reuse E:\数据集\cylinder-dataset\plans\candidate_plan.csv
-Supervisor: rows=1-16384, target_valid=12000, chunk_size=10, pause_every=50, pause_seconds=120s
+Supervisor: rows=1-16384, target_valid=12000, chunk_size=5, pause_every=50, pause_seconds=120s, resource_retry=60s, resource_failure_limit=10
 Supervisor: 2026-07-15 16:00:00 | cleanup CST processes after start
 Supervisor: 2026-07-15 16:00:01 | cycle=1 scan from row=1
 Supervisor: 2026-07-15 16:00:02 | blocked scan completed through row=8
 Supervisor: 2026-07-15 16:00:02 | scan completed through row=8
-Supervisor: 2026-07-15 16:00:02 | cycle=1, launch sample_000008, start=7, limit=10
+Supervisor: 2026-07-15 16:00:02 | cycle=1, launch sample_000008, start=7, limit=5
 [    7/12000 ............................   0.1%     0.0s] sample_000008 | prepare output folder
 [    7/12000 ............................   0.1%    19.2s] sample_000008 | solve CST
 ```
@@ -82,6 +82,8 @@ Supervisor: 2026-07-15 16:00:02 | cycle=1, launch sample_000008, start=7, limit=
 - `Ctrl+C` 会终止本次总控所属的子 Python、CST Design Environment 和 Solver 进程树。
 - PyCharm 强制停止时，Windows Job Object 负责清理所属子进程树。
 - 中断尝试和基础设施故障不消耗样本的 5 次重试额度。
+- CST 资源耗尽时关闭当前子进程树，等待 60 秒，从 row 1 重新扫描后自动续跑。
+- 一个子批次成功后连续资源耗尽计数清零；连续发生 10 次时明确停止。
 - 样本求解、导出或 QA 问题累计 5 次后标记为 rejected。
 - 再次运行 `run_dataset.py` 会从 row 1 校验计划和正式样本，定位到首个可运行候选后自动续跑。
 - main 不足部分按全局 index 使用 reserve；候选池耗尽仍不足 12000 时明确停止并报告缺口。

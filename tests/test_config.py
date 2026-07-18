@@ -46,6 +46,30 @@ def test_runtime_setting_does_not_change_experiment_hash(test_config: dict) -> N
     assert runtime_config_sha256(test_config) != runtime_config_sha256(changed)
 
 
+def test_resource_auto_resume_runtime_defaults(test_config: dict) -> None:
+    assert test_config["cst"]["child_chunk_size"] == 5
+    assert test_config["cst"]["resource_retry_pause_seconds"] == 60
+    assert test_config["cst"]["resource_failure_limit"] == 10
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("resource_retry_pause_seconds", -1),
+        ("resource_failure_limit", 0),
+    ],
+)
+def test_resource_auto_resume_runtime_settings_are_validated(
+    test_config: dict,
+    key: str,
+    value: int,
+) -> None:
+    changed = deepcopy(test_config)
+    changed["cst"][key] = value
+    with pytest.raises(ConfigError, match=key):
+        validate_config(changed)
+
+
 def test_result_tree_contract_cannot_be_silently_changed(test_config: dict) -> None:
     changed = deepcopy(test_config)
     changed["outputs"]["fields"]["h"]["tree_include"] = ["Probes", "H-Field", "other"]

@@ -226,6 +226,18 @@ def validate_config(config: dict[str, Any]) -> None:
     if int(cst.get("max_candidate_attempts", 0)) < int(cst.get("attempts_per_child", 1)):
         errors.append("cst.max_candidate_attempts must be >= cst.attempts_per_child")
     try:
+        resource_retry_pause_seconds = float(cst.get("resource_retry_pause_seconds"))
+    except (TypeError, ValueError):
+        resource_retry_pause_seconds = -1
+    if resource_retry_pause_seconds < 0:
+        errors.append("cst.resource_retry_pause_seconds must be at least 0")
+    try:
+        resource_failure_limit = int(cst.get("resource_failure_limit"))
+    except (TypeError, ValueError):
+        resource_failure_limit = 0
+    if resource_failure_limit < 1:
+        errors.append("cst.resource_failure_limit must be at least 1")
+    try:
         scan_log_every = int(cst.get("supervisor_scan_log_every", 0))
     except (TypeError, ValueError):
         scan_log_every = 0

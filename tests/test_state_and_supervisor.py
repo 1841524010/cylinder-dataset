@@ -667,3 +667,280 @@ def test_dry_run_does_not_cleanup_cst_or_acquire_run_lock(
     )
 
     assert supervisor_module.run_supervisor(test_config, limit=1, dry_run=True) == 0
+
+
+def test_supervisor_resource_exhaustion_waits_then_rescans_and_resumes(
+    monkeypatch,
+    test_config: dict,
+) -> None:
+    plan, _ = generate_candidate_plan(test_config)
+    scan = PlanScan(
+        completed_ids=set(),
+        completed_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        rejected_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        pending_by_a={4: 4096, 8: 4096, 12: 4096, 16: 4096},
+        conflicts=[],
+    )
+    messages: list[str] = []
+    sleeps: list[float] = []
+    child_return_codes = iter([supervisor_module.EXIT_RESOURCE_EXHAUSTED, 0])
+
+    class FakeLock:
+        def __init__(self, *_args) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+    class FakeProgress:
+        def __init__(self, _config) -> None:
+            pass
+
+        def update(self, *_args, **_kwargs) -> None:
+            return None
+
+        def newline(self) -> None:
+            return None
+
+    schema_path = Path(test_config["dataset"]["root_dir"]) / "plans" / "result_tree_schema.json"
+    schema_path.parent.mkdir(parents=True, exist_ok=True)
+    schema_path.write_text("{}", encoding="utf-8")
+    test_config["cst"]["resource_retry_pause_seconds"] = 60
+    test_config["cst"]["resource_failure_limit"] = 10
+
+    monkeypatch.setattr(
+        supervisor_module,
+        "validate_plan_files",
+        lambda _config: (plan, {"model_sha256": "m", "experiment_sha256": "e"}),
+    )
+    monkeypatch.setattr(supervisor_module, "model_sha256", lambda _config: "m")
+    monkeypatch.setattr(
+        supervisor_module,
+        "experiment_sha256",
+        lambda _config, model_hash=None: "e",
+    )
+    monkeypatch.setattr(supervisor_module, "runtime_config_sha256", lambda _config: "r")
+    monkeypatch.setattr(supervisor_module, "scan_plan", lambda *_args, **_kwargs: scan)
+    monkeypatch.setattr(
+        supervisor_module,
+        "mark_exhausted_candidates_rejected",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(supervisor_module, "candidate_states", lambda _config: {})
+    monkeypatch.setattr(supervisor_module, "DatasetRunLock", FakeLock)
+    monkeypatch.setattr(supervisor_module, "ConsoleProgress", FakeProgress)
+    monkeypatch.setattr(supervisor_module, "count_solver_start_events", lambda _config: 0)
+    monkeypatch.setattr(
+        supervisor_module,
+        "_cleanup_cst_processes_on_start",
+        lambda _config: None,
+    )
+    monkeypatch.setattr(
+        supervisor_module,
+        "_run_child_process",
+        lambda *_args, **_kwargs: next(child_return_codes),
+    )
+    monkeypatch.setattr(
+        supervisor_module,
+        "supervisor_log",
+        lambda _config, message, console=False: messages.append(message),
+    )
+    monkeypatch.setattr(supervisor_module.time, "sleep", sleeps.append)
+
+    code = supervisor_module.run_supervisor(test_config, limit=1)
+
+    assert code == supervisor_module.EXIT_OK
+    assert sleeps == [60]
+    assert messages.count("cycle=1 scan from row=1") == 1
+    assert messages.count("cycle=2 scan from row=1") == 1
+    assert "resource exhausted (1/10); auto-resume in 60s" in messages
+
+
+def test_supervisor_stops_after_ten_consecutive_resource_failures(
+    monkeypatch,
+    test_config: dict,
+) -> None:
+    plan, _ = generate_candidate_plan(test_config)
+    scan = PlanScan(
+        completed_ids=set(),
+        completed_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        rejected_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        pending_by_a={4: 4096, 8: 4096, 12: 4096, 16: 4096},
+        conflicts=[],
+    )
+    messages: list[str] = []
+    sleeps: list[float] = []
+
+    class FakeLock:
+        def __init__(self, *_args) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+    class FakeProgress:
+        def __init__(self, _config) -> None:
+            pass
+
+        def update(self, *_args, **_kwargs) -> None:
+            return None
+
+        def newline(self) -> None:
+            return None
+
+    schema_path = Path(test_config["dataset"]["root_dir"]) / "plans" / "result_tree_schema.json"
+    schema_path.parent.mkdir(parents=True, exist_ok=True)
+    schema_path.write_text("{}", encoding="utf-8")
+    test_config["cst"]["resource_retry_pause_seconds"] = 60
+    test_config["cst"]["resource_failure_limit"] = 10
+
+    monkeypatch.setattr(
+        supervisor_module,
+        "validate_plan_files",
+        lambda _config: (plan, {"model_sha256": "m", "experiment_sha256": "e"}),
+    )
+    monkeypatch.setattr(supervisor_module, "model_sha256", lambda _config: "m")
+    monkeypatch.setattr(
+        supervisor_module,
+        "experiment_sha256",
+        lambda _config, model_hash=None: "e",
+    )
+    monkeypatch.setattr(supervisor_module, "runtime_config_sha256", lambda _config: "r")
+    monkeypatch.setattr(supervisor_module, "scan_plan", lambda *_args, **_kwargs: scan)
+    monkeypatch.setattr(
+        supervisor_module,
+        "mark_exhausted_candidates_rejected",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(supervisor_module, "candidate_states", lambda _config: {})
+    monkeypatch.setattr(supervisor_module, "DatasetRunLock", FakeLock)
+    monkeypatch.setattr(supervisor_module, "ConsoleProgress", FakeProgress)
+    monkeypatch.setattr(supervisor_module, "count_solver_start_events", lambda _config: 0)
+    monkeypatch.setattr(
+        supervisor_module,
+        "_cleanup_cst_processes_on_start",
+        lambda _config: None,
+    )
+    monkeypatch.setattr(
+        supervisor_module,
+        "_run_child_process",
+        lambda *_args, **_kwargs: supervisor_module.EXIT_RESOURCE_EXHAUSTED,
+    )
+    monkeypatch.setattr(
+        supervisor_module,
+        "supervisor_log",
+        lambda _config, message, console=False: messages.append(message),
+    )
+    monkeypatch.setattr(supervisor_module.time, "sleep", sleeps.append)
+
+    code = supervisor_module.run_supervisor(test_config, limit=1)
+
+    assert code == supervisor_module.EXIT_RESOURCE_EXHAUSTED
+    assert sleeps == [60] * 9
+    assert "resource exhausted (9/10); auto-resume in 60s" in messages
+    assert "STOP resource exhausted after 10 consecutive failures" in messages
+
+
+def test_successful_child_resets_consecutive_resource_failure_count(
+    monkeypatch,
+    test_config: dict,
+) -> None:
+    plan, _ = generate_candidate_plan(test_config)
+    scan = PlanScan(
+        completed_ids=set(),
+        completed_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        rejected_by_a={4: 0, 8: 0, 12: 0, 16: 0},
+        pending_by_a={4: 4096, 8: 4096, 12: 4096, 16: 4096},
+        conflicts=[],
+    )
+    messages: list[str] = []
+    sleeps: list[float] = []
+    child_calls: list[list[str]] = []
+    child_return_codes = iter(
+        [
+            supervisor_module.EXIT_RESOURCE_EXHAUSTED,
+            supervisor_module.EXIT_OK,
+            supervisor_module.EXIT_RESOURCE_EXHAUSTED,
+            supervisor_module.EXIT_RESOURCE_EXHAUSTED,
+        ]
+    )
+
+    class FakeLock:
+        def __init__(self, *_args) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+    class FakeProgress:
+        def __init__(self, _config) -> None:
+            pass
+
+        def update(self, *_args, **_kwargs) -> None:
+            return None
+
+        def newline(self) -> None:
+            return None
+
+    schema_path = Path(test_config["dataset"]["root_dir"]) / "plans" / "result_tree_schema.json"
+    schema_path.parent.mkdir(parents=True, exist_ok=True)
+    schema_path.write_text("{}", encoding="utf-8")
+    test_config["cst"]["resource_retry_pause_seconds"] = 60
+    test_config["cst"]["resource_failure_limit"] = 2
+
+    monkeypatch.setattr(
+        supervisor_module,
+        "validate_plan_files",
+        lambda _config: (plan, {"model_sha256": "m", "experiment_sha256": "e"}),
+    )
+    monkeypatch.setattr(supervisor_module, "model_sha256", lambda _config: "m")
+    monkeypatch.setattr(
+        supervisor_module,
+        "experiment_sha256",
+        lambda _config, model_hash=None: "e",
+    )
+    monkeypatch.setattr(supervisor_module, "runtime_config_sha256", lambda _config: "r")
+    monkeypatch.setattr(supervisor_module, "scan_plan", lambda *_args, **_kwargs: scan)
+    monkeypatch.setattr(
+        supervisor_module,
+        "mark_exhausted_candidates_rejected",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(supervisor_module, "candidate_states", lambda _config: {})
+    monkeypatch.setattr(supervisor_module, "DatasetRunLock", FakeLock)
+    monkeypatch.setattr(supervisor_module, "ConsoleProgress", FakeProgress)
+    monkeypatch.setattr(supervisor_module, "count_solver_start_events", lambda _config: 0)
+    monkeypatch.setattr(
+        supervisor_module,
+        "_cleanup_cst_processes_on_start",
+        lambda _config: None,
+    )
+
+    def run_child(_config, ids, **_kwargs):
+        child_calls.append(ids)
+        return next(child_return_codes)
+
+    monkeypatch.setattr(supervisor_module, "_run_child_process", run_child)
+    monkeypatch.setattr(
+        supervisor_module,
+        "supervisor_log",
+        lambda _config, message, console=False: messages.append(message),
+    )
+    monkeypatch.setattr(supervisor_module.time, "sleep", sleeps.append)
+
+    code = supervisor_module.run_supervisor(test_config)
+
+    assert code == supervisor_module.EXIT_RESOURCE_EXHAUSTED
+    assert len(child_calls) == 4
+    assert sleeps == [60, 60]
+    assert messages.count("resource exhausted (1/2); auto-resume in 60s") == 2
+    assert "STOP resource exhausted after 2 consecutive failures" in messages
